@@ -133,6 +133,9 @@ public class BackgroundModeExt extends CordovaPlugin {
      */
     private void moveToBackground()
     {
+        DiagnosticLogger.log("move_to_background",
+                "state=" + ServiceStateManager.getInstance().getCurrentState());
+
         Intent intent = new Intent(Intent.ACTION_MAIN);
 
         intent.addCategory(Intent.CATEGORY_HOME);
@@ -145,6 +148,9 @@ public class BackgroundModeExt extends CordovaPlugin {
      */
     private void moveToForeground()
     {
+        DiagnosticLogger.log("move_to_foreground",
+                "state=" + ServiceStateManager.getInstance().getCurrentState());
+
         Activity  app = getApp();
         Intent intent = getLaunchIntent();
 
@@ -192,6 +198,8 @@ public class BackgroundModeExt extends CordovaPlugin {
     @SuppressLint("BatteryLife")
     private void disableBatteryOptimizations()
     {
+        DiagnosticLogger.log("disable_battery_optimizations", "requested");
+
         Activity activity = cordova.getActivity();
         Intent intent     = new Intent();
         String pkgName    = activity.getPackageName();
@@ -315,9 +323,12 @@ public class BackgroundModeExt extends CordovaPlugin {
      */
     private void wakeup()
     {
+        DiagnosticLogger.log("wakeup", "requested");
         try {
             acquireWakeLock();
+            DiagnosticLogger.log("wakeup", "success");
         } catch (Exception e) {
+            DiagnosticLogger.log("wakeup", "failed: " + e.getMessage());
             releaseWakeLock();
         }
     }
@@ -327,6 +338,8 @@ public class BackgroundModeExt extends CordovaPlugin {
      */
     private void unlock()
     {
+        DiagnosticLogger.log("unlock",
+                "state=" + ServiceStateManager.getInstance().getCurrentState());
         addSreenAndKeyguardFlags();
         getApp().startActivity(getLaunchIntent());
     }
@@ -341,8 +354,10 @@ public class BackgroundModeExt extends CordovaPlugin {
 
         releaseWakeLock();
 
-        if (!isDimmed())
+        if (!isDimmed()) {
+            DiagnosticLogger.log("acquire_wake_lock", "skipped:screen_not_dimmed");
             return;
+        }
 
         int level = PowerManager.SCREEN_DIM_WAKE_LOCK |
                     PowerManager.ACQUIRE_CAUSES_WAKEUP;
@@ -350,6 +365,9 @@ public class BackgroundModeExt extends CordovaPlugin {
         wakeLock = pm.newWakeLock(level, "backgroundmode:wakelock");
         wakeLock.setReferenceCounted(false);
         wakeLock.acquire(1000);
+
+        DiagnosticLogger.log("acquire_wake_lock",
+                "level=SCREEN_DIM timeout=1000ms");
     }
 
     /**

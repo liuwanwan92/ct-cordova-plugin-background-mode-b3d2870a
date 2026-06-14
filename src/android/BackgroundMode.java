@@ -60,6 +60,12 @@ public class BackgroundMode extends CordovaPlugin {
     // Service that keeps the app awake
     private ForegroundService service;
 
+    // Rebind retry counter for service disconnection recovery
+    private int rebindAttempts = 0;
+
+    // Maximum number of rebind retries before giving up
+    private static final int MAX_REBIND_ATTEMPTS = 3;
+
     // Used to (un)bind the service to with the activity
     private final ServiceConnection connection = new ServiceConnection()
     {
@@ -68,12 +74,50 @@ public class BackgroundMode extends CordovaPlugin {
         {
             ForegroundBinder binder = (ForegroundBinder) service;
             BackgroundMode.this.service = binder.getService();
+
+            // Transition to RUNNING state now that we have a reference
+            ServiceStateManager.getInstance().transition(
+                    ServiceState.RUNNING, "service_connected");
+
+            // Reset rebind counter on successful connection
+            rebindAttempts = 0;
+
+            DiagnosticLogger.log("service_connected",
+                    "name=" + name.flattenToString());
         }
 
         @Override
         public void onServiceDisconnected (ComponentName name)
         {
-            fireEvent(Event.FAILURE, "'service disconnected'");
+            DiagnosticLogger.log("service_disconnected",
+                    "name=" + name.flattenToString()
+                    + " attempts=" + rebindAttempts);
+
+            ServiceStateManager.getInstance().transition(
+                    ServiceState.ERROR, "disconnected");
+
+            // Attempt to rebind with exponential backoff
+            if (rebindAttempts < MAX_REBIND_ATTEMPTS && !isDisabled) {
+                rebindAttempts++;
+                final long delay = 500L * (1 << (rebindAttempts - 1));
+
+                DiagnosticLogger.log("rebind_scheduled",
+                        "attempt=" + rebindAttempts
+                        + " delay=" + delay + "ms");
+
+                cordova.getActivity().runOnUiThread(() -> {
+                    try {
+                        Thread.sleep(delay);
+                    } catch (InterruptedException ignored) {}
+                    startService();
+                });
+            } else {
+                DiagnosticLogger.log("rebind_exhausted",
+                        "attempts=" + rebindAttempts
+                        + " disabled=" + isDisabled);
+                fireEvent(Event.FAILURE,
+                        "'service disconnected after " + rebindAttempts + " retries'");
+            }
         }
     };
 
@@ -127,6 +171,8 @@ public class BackgroundMode extends CordovaPlugin {
     {
         try {
             inBackground = true;
+            ServiceStateManager.getInstance().setInBackground(true);
+            DiagnosticLogger.log("on_pause", "multitasking=" + multitasking);
             startService();
         } finally {
             clearKeyguardFlags(cordova.getActivity());
@@ -150,6 +196,8 @@ public class BackgroundMode extends CordovaPlugin {
     public void onResume (boolean multitasking)
     {
         inBackground = false;
+        ServiceStateManager.getInstance().setInBackground(false);
+        DiagnosticLogger.log("on_resume", "multitasking=" + multitasking);
         stopService();
     }
 
@@ -159,6 +207,7 @@ public class BackgroundMode extends CordovaPlugin {
     @Override
     public void onDestroy()
     {
+        DiagnosticLogger.log("activity_destroyed", "isBind=" + isBind);
         stopService();
         android.os.Process.killProcess(android.os.Process.myPid());
     }
@@ -169,6 +218,8 @@ public class BackgroundMode extends CordovaPlugin {
     private void enableMode()
     {
         isDisabled = false;
+        ServiceStateManager.getInstance().setDisabled(false);
+        DiagnosticLogger.log("enable_mode", "inBackground=" + inBackground);
 
         if (inBackground) {
             startService();
@@ -180,8 +231,10 @@ public class BackgroundMode extends CordovaPlugin {
      */
     private void disableMode()
     {
+        DiagnosticLogger.log("disable_mode", "isBind=" + isBind);
         stopService();
         isDisabled = true;
+        ServiceStateManager.getInstance().setDisabled(true);
     }
 
     /**
@@ -239,6 +292,9 @@ public class BackgroundMode extends CordovaPlugin {
         if (isDisabled || isBind)
             return;
 
+        ServiceStateManager.getInstance().transition(
+                ServiceState.STARTING, "startService");
+
         Intent intent = new Intent(context, ForegroundService.class);
 
         try {
@@ -246,10 +302,17 @@ public class BackgroundMode extends CordovaPlugin {
             fireEvent(Event.ACTIVATE, null);
             context.startService(intent);
         } catch (Exception e) {
+            ServiceStateManager.getInstance().transition(
+                    ServiceState.ERROR, "start_failed: " + e.getMessage());
+            DiagnosticLogger.log("start_service_failed",
+                    "error=" + e.getMessage());
             fireEvent(Event.FAILURE, String.format("'%s'", e.getMessage()));
+            return;
         }
 
         isBind = true;
+        ServiceStateManager.getInstance().setBind(true);
+        DiagnosticLogger.log("start_service", "bind=true");
     }
 
     /**
@@ -259,15 +322,28 @@ public class BackgroundMode extends CordovaPlugin {
     private void stopService()
     {
         Activity context = cordova.getActivity();
-        Intent intent    = new Intent(context, ForegroundService.class);
 
         if (!isBind) return;
 
+        ServiceStateManager.getInstance().transition(
+                ServiceState.STOPPING, "stopService");
+
         fireEvent(Event.DEACTIVATE, null);
         context.unbindService(connection);
+
+        Intent intent = new Intent(context, ForegroundService.class);
         context.stopService(intent);
 
         isBind = false;
+        ServiceStateManager.getInstance().setBind(false);
+        rebindAttempts = 0;
+
+        // Transition to IDLE after stop — onDestroy in the service
+        // will also log, but we mark it here for the plugin side
+        ServiceStateManager.getInstance().transition(
+                ServiceState.IDLE, "stopped");
+
+        DiagnosticLogger.log("stop_service", "bind=false");
     }
 
     /**

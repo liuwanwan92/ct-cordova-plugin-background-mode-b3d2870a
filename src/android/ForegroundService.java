@@ -44,6 +44,9 @@ import static android.os.PowerManager.PARTIAL_WAKE_LOCK;
  * Puts the service in a foreground state, where the system considers it to be
  * something the user is actively aware of and thus not a candidate for killing
  * when low on memory.
+ *
+ * Enhanced with state tracking and diagnostic logging to distinguish
+ * "service genuinely running" from "notification residual".
  */
 public class ForegroundService extends Service {
 
@@ -66,6 +69,12 @@ public class ForegroundService extends Service {
 
     // Partial wake lock to prevent the app from going to sleep when locked
     private PowerManager.WakeLock wakeLock;
+
+    // Tracks whether startForeground() has been successfully called.
+    // This is the key flag that distinguishes "service genuinely in foreground"
+    // from "notification residual" — the notification may still be visible
+    // even after the service dies, but foregroundStarted will be false.
+    private boolean foregroundStarted = false;
 
     /**
      * Allow clients to call on to the service.
@@ -97,6 +106,7 @@ public class ForegroundService extends Service {
     public void onCreate()
     {
         super.onCreate();
+        DiagnosticLogger.log("service_created", "class=ForegroundService");
         keepAwake();
     }
 
@@ -107,15 +117,46 @@ public class ForegroundService extends Service {
     public void onDestroy()
     {
         super.onDestroy();
+        DiagnosticLogger.log("service_destroyed", "class=ForegroundService");
         sleepWell();
     }
 
     /**
      * Prevent Android from stopping the background service automatically.
+     * Also handles START_STICKY restart scenario where intent is null.
      */
     @Override
     public int onStartCommand (Intent intent, int flags, int startId) {
+        if (intent == null) {
+            // START_STICKY restart: system killed the service and is recreating it.
+            // The original intent is lost, so we need to re-initialize from scratch.
+            ServiceStateManager.getInstance().transition(
+                    ServiceState.STICKY_RESTART,
+                    "system_restart startId=" + startId);
+            DiagnosticLogger.log("sticky_restart",
+                    "intent=null startId=" + startId);
+
+            // Re-initialize foreground state and wakelock.
+            // keepAwake() is idempotent — it checks foregroundStarted before
+            // calling startForeground again, but since the service was recreated
+            // by the system, foregroundStarted is false at this point.
+            keepAwake();
+        } else {
+            DiagnosticLogger.log("start_command",
+                    "flags=" + flags + " startId=" + startId);
+        }
         return START_STICKY;
+    }
+
+    /**
+     * Called when the user removes this service's task from the recent list.
+     * Logs the event for diagnostics — the service may be killed after this.
+     */
+    @Override
+    public void onTaskRemoved (Intent rootIntent) {
+        super.onTaskRemoved(rootIntent);
+        DiagnosticLogger.log("task_removed",
+                "state=" + ServiceStateManager.getInstance().getCurrentState());
     }
 
     /**
@@ -130,6 +171,13 @@ public class ForegroundService extends Service {
 
         if (!isSilent) {
             startForeground(NOTIFICATION_ID, makeNotification());
+            foregroundStarted = true;
+            ServiceStateManager.getInstance().setForegroundStarted(true);
+            NotificationDiagnostics.logNotificationBuilt(
+                    this, null, settings, "startForeground");
+        } else {
+            DiagnosticLogger.log("keep_awake_silent",
+                    "foregroundStarted=false");
         }
 
         PowerManager pm = (PowerManager)getSystemService(POWER_SERVICE);
@@ -138,6 +186,12 @@ public class ForegroundService extends Service {
                 PARTIAL_WAKE_LOCK, "backgroundmode:wakelock");
 
         wakeLock.acquire();
+        ServiceStateManager.getInstance().setWakeLockHeld(true);
+
+        DiagnosticLogger.log("keep_awake",
+                "silent=" + isSilent
+                + " foregroundStarted=" + foregroundStarted
+                + " wakeLockHeld=true");
     }
 
     /**
@@ -146,12 +200,19 @@ public class ForegroundService extends Service {
     private void sleepWell()
     {
         stopForeground(true);
+        foregroundStarted = false;
+        ServiceStateManager.getInstance().setForegroundStarted(false);
+
         getNotificationManager().cancel(NOTIFICATION_ID);
 
         if (wakeLock != null) {
             wakeLock.release();
             wakeLock = null;
         }
+        ServiceStateManager.getInstance().setWakeLockHeld(false);
+
+        DiagnosticLogger.log("sleep_well",
+                "foregroundStarted=false wakeLockHeld=false");
     }
 
     /**
@@ -172,7 +233,7 @@ public class ForegroundService extends Service {
     private Notification makeNotification (JSONObject settings)
     {
         // use channelid for Oreo and higher
-        String CHANNEL_ID = "cordova-plugin-background-mode-id";
+        String CHANNEL_ID = NotificationDiagnostics.CHANNEL_ID;
         if(Build.VERSION.SDK_INT >= 26){
         // The user-visible name of the channel.
         CharSequence name = "cordova-plugin-background-mode";
@@ -233,11 +294,24 @@ public class ForegroundService extends Service {
             notification.setContentIntent(contentIntent);
         }
 
-        return notification.build();
+        Notification built = notification.build();
+
+        // Log notification diagnostics
+        NotificationDiagnostics.logNotificationBuilt(
+                context, built, settings, "built");
+
+        return built;
     }
 
     /**
      * Update the notification.
+     *
+     * FIX: When transitioning from silent to non-silent mode, this method
+     * now calls startForeground() instead of only notify(). Previously,
+     * if the service was in silent mode (no startForeground called),
+     * switching to non-silent would only post a notification without
+     * restoring foreground protection — leaving the service vulnerable
+     * to being killed by the system.
      *
      * @param settings The config settings
      */
@@ -247,12 +321,42 @@ public class ForegroundService extends Service {
 
         if (isSilent) {
             stopForeground(true);
+            foregroundStarted = false;
+            ServiceStateManager.getInstance().setForegroundStarted(false);
+            NotificationDiagnostics.logNotificationUpdate("silent", "stopForeground");
             return;
         }
 
         Notification notification = makeNotification(settings);
-        getNotificationManager().notify(NOTIFICATION_ID, notification);
 
+        if (!foregroundStarted) {
+            // Was previously in silent mode — need to restore foreground protection
+            startForeground(NOTIFICATION_ID, notification);
+            foregroundStarted = true;
+            ServiceStateManager.getInstance().setForegroundStarted(true);
+            NotificationDiagnostics.logNotificationUpdate("visible", "startForeground");
+        } else {
+            // Already in foreground — just update the notification content
+            getNotificationManager().notify(NOTIFICATION_ID, notification);
+            NotificationDiagnostics.logNotificationUpdate("visible", "notify");
+        }
+    }
+
+    /**
+     * Returns whether startForeground() has been called and the service
+     * is genuinely in the foreground state. This is the authoritative check
+     * for "is the foreground service actually running" — as opposed to
+     * just checking if the notification is visible.
+     */
+    public boolean isForegroundStarted() {
+        return foregroundStarted;
+    }
+
+    /**
+     * Returns whether the wake lock is currently held.
+     */
+    public boolean isWakeLockHeld() {
+        return wakeLock != null && wakeLock.isHeld();
     }
 
     /**

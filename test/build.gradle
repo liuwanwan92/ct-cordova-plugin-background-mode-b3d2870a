@@ -1,0 +1,49 @@
+plugins {
+    id 'java'
+}
+
+repositories {
+    mavenCentral()
+    google()
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_1_8
+    targetCompatibility = JavaVersion.VERSION_1_8
+}
+
+sourceSets {
+    main {
+        java.srcDirs = ['../src/android', 'stubs']
+    }
+    test {
+        java.srcDirs = ['src/test/java']
+    }
+}
+
+dependencies {
+    // Android API stubs for compilation (compileOnly — not needed at runtime)
+    compileOnly 'com.google.android:android:4.1.1.4'
+
+    // JSON support
+    implementation 'org.json:json:20231013'
+
+    // Test dependencies
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.11.1'
+    testImplementation 'org.mockito:mockito-core:5.8.0'
+    testImplementation 'com.google.android:android:4.1.1.4'
+    testImplementation 'org.json:json:20231013'
+}
+
+test {
+    // Configure Robolectric
+    systemProperty 'robolectric.offline', 'true'
+
+    testLogging {
+        events 'passed', 'skipped', 'failed'
+        showStandardStreams = true
+    }
+
+    include '**/*Test.class'
+}
