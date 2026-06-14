@@ -2,6 +2,9 @@
   "name": "cordova-plugin-background-mode",
   "version": "0.7.3",
   "description": "Prevent apps from going to sleep in background.",
+  "scripts": {
+    "test": "node --test \"tests/**/*.test.js\""
+  },
   "cordova": {
     "id": "cordova-plugin-background-mode",
     "platforms": [

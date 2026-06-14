@@ -26,6 +26,8 @@ import android.content.ComponentName;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.os.IBinder;
+import android.os.SystemClock;
+import android.util.Log;
 
 import org.apache.cordova.CallbackContext;
 import org.apache.cordova.CordovaPlugin;
@@ -56,6 +58,20 @@ public class BackgroundMode extends CordovaPlugin {
 
     // Default settings for the notification
     private static JSONObject defaultSettings = new JSONObject();
+
+    // Lifecycle telemetry, process-scoped (reset on process death) and read by the
+    // diagnostics collector to attribute a verdict to a scenario. NOT exposed to JS.
+    private static volatile int transitionCount = 0;
+    private static volatile long lastTransitionElapsedRealtime = 0;
+
+    // Simple class name of the last exception thrown by startService(), or null. This is
+    // the ONLY signal when startService() throws (API26+ background) and the service's
+    // onCreate therefore never runs.
+    private static volatile String lastStartServiceError = null;
+
+    static int getTransitionCount() { return transitionCount; }
+    static long getLastTransitionElapsedRealtime() { return lastTransitionElapsedRealtime; }
+    static String getLastStartServiceError() { return lastStartServiceError; }
 
     // Service that keeps the app awake
     private ForegroundService service;
@@ -125,6 +141,9 @@ public class BackgroundMode extends CordovaPlugin {
     @Override
     public void onPause(boolean multitasking)
     {
+        transitionCount++;
+        lastTransitionElapsedRealtime = SystemClock.elapsedRealtime();
+
         try {
             inBackground = true;
             startService();
@@ -241,15 +260,43 @@ public class BackgroundMode extends CordovaPlugin {
 
         Intent intent = new Intent(context, ForegroundService.class);
 
+        lastStartServiceError = null;
+
         try {
             context.bindService(intent, connection, BIND_AUTO_CREATE);
             fireEvent(Event.ACTIVATE, null);
             context.startService(intent);
         } catch (Exception e) {
+            lastStartServiceError = e.getClass().getSimpleName();
+            logStartFailureDiagnostics(context);
             fireEvent(Event.FAILURE, String.format("'%s'", e.getMessage()));
         }
 
         isBind = true;
+    }
+
+    /**
+     * Emit a single BGModeDiag verdict when startService() itself threw — the case where
+     * ForegroundService.onCreate never runs, so the service side can log nothing. Reads the
+     * just-stashed {@link #lastStartServiceError} back through the collector, so the verdict
+     * is NOT_RUNNING with the exception class as the reason. Best-effort, never throws.
+     */
+    private void logStartFailureDiagnostics(Activity context)
+    {
+        try {
+            boolean isSilent = getSettings().optBoolean("silent", false);
+            DiagnosticsSnapshot s = ServiceDiagnostics.capture(
+                    context, null, isSilent,
+                    ForegroundService.CHANNEL_ID, ForegroundService.INTENDED_IMPORTANCE,
+                    null, "start-failed");
+            s.transitions = transitionCount;
+            long last = lastTransitionElapsedRealtime;
+            s.msSinceLastTransition = (last > 0) ? (SystemClock.elapsedRealtime() - last) : -1;
+            DiagnosticsClassifier.Result r = DiagnosticsClassifier.classify(s);
+            Log.i("BGModeDiag", s.toLogString() + " " + r.toLogFragment());
+        } catch (Throwable ignored) {
+            // diagnostics must never affect runtime behaviour
+        }
     }
 
     /**

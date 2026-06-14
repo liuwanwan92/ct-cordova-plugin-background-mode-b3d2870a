@@ -32,8 +32,12 @@ import android.content.Intent;
 import android.content.res.Resources;
 import android.os.Binder;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
+import android.util.Log;
 import android.app.NotificationChannel;
 
 import org.json.JSONObject;
@@ -61,11 +65,37 @@ public class ForegroundService extends Service {
     // Default icon of the background notification
     private static final String NOTIFICATION_ICON = "icon";
 
+    // Notification channel id (Oreo+). Exposed so the diagnostics collector can read the
+    // effective channel back.
+    public static final String CHANNEL_ID = "cordova-plugin-background-mode-id";
+
+    // The importance the plugin requests for the channel. IMPORTANCE_LOW is silent by
+    // design; exposed so diagnostics can flag a mismatch with the channel's actual value.
+    public static final int INTENDED_IMPORTANCE = NotificationManager.IMPORTANCE_LOW;
+
+    // Log tag for the single structured diagnostics line.
+    private static final String DIAG_TAG = "BGModeDiag";
+
+    // How long after start we re-check (T1) whether the FG state actually survived.
+    private static final long T1_DELAY_MS = 4000;
+
     // Binder given to clients
     private final IBinder binder = new ForegroundBinder();
 
     // Partial wake lock to prevent the app from going to sleep when locked
     private PowerManager.WakeLock wakeLock;
+
+    // --- diagnostics state (no Activity refs; cleaned up in onDestroy) ---
+    private Handler diagHandler;
+    private Runnable t1Runnable;
+    private boolean isDestroyed = false;
+    private boolean lastIsSilent = false;
+    private long onCreateElapsed = 0;
+    // The "effectively foreground" reading captured at T0, carried into the T1 snapshot so
+    // the classifier can detect "was foreground at T0, gone at T1" (torn down within window).
+    private Boolean t0ForegroundEffective = null;
+    // Set in onStartCommand: a null restart intent means the system recreated us (sticky).
+    private boolean recreatedFromStickyRestart = false;
 
     /**
      * Allow clients to call on to the service.
@@ -106,6 +136,11 @@ public class ForegroundService extends Service {
     @Override
     public void onDestroy()
     {
+        isDestroyed = true;
+        cancelT1Check();
+        // A teardown line shows how long the service actually lived (dT0): a few seconds
+        // suggests a system teardown; a long lifetime is a normal return to foreground.
+        try { logDiagnostics(captureNow("teardown", null)); } catch (Throwable ignored) {}
         super.onDestroy();
         sleepWell();
     }
@@ -115,6 +150,9 @@ public class ForegroundService extends Service {
      */
     @Override
     public int onStartCommand (Intent intent, int flags, int startId) {
+        // A null intent on (re)start after START_STICKY means the system recreated the
+        // service following a kill — the "recycled then returned" scenario.
+        recreatedFromStickyRestart = (intent == null);
         return START_STICKY;
     }
 
@@ -127,9 +165,19 @@ public class ForegroundService extends Service {
     {
         JSONObject settings = BackgroundMode.getSettings();
         boolean isSilent    = settings.optBoolean("silent", false);
+        lastIsSilent        = isSilent;
 
         if (!isSilent) {
-            startForeground(NOTIFICATION_ID, makeNotification());
+            try {
+                startForeground(NOTIFICATION_ID, makeNotification());
+            } catch (RuntimeException e) {
+                // Record WHY foreground start failed (e.g. ForegroundServiceStartNotAllowed
+                // on API31+, or a missing-permission SecurityException), emit one verdict,
+                // then re-throw so runtime behaviour is unchanged.
+                onCreateElapsed = SystemClock.elapsedRealtime();
+                logDiagnostics(captureNow("T0", e.getClass().getSimpleName()));
+                throw e;
+            }
         }
 
         PowerManager pm = (PowerManager)getSystemService(POWER_SERVICE);
@@ -138,6 +186,14 @@ public class ForegroundService extends Service {
                 PARTIAL_WAKE_LOCK, "backgroundmode:wakelock");
 
         wakeLock.acquire();
+
+        // T0: snapshot the moment after start, remember the foreground reading, and schedule
+        // the T1 re-check that actually decides sustainability.
+        onCreateElapsed = SystemClock.elapsedRealtime();
+        DiagnosticsSnapshot t0 = captureNow("T0", null);
+        t0ForegroundEffective = t0.t1ForegroundEffective;
+        logDiagnostics(t0);
+        scheduleT1Check();
     }
 
     /**
@@ -171,8 +227,7 @@ public class ForegroundService extends Service {
      */
     private Notification makeNotification (JSONObject settings)
     {
-        // use channelid for Oreo and higher
-        String CHANNEL_ID = "cordova-plugin-background-mode-id";
+        // use the class constant CHANNEL_ID for Oreo and higher
         if(Build.VERSION.SDK_INT >= 26){
         // The user-visible name of the channel.
         CharSequence name = "cordova-plugin-background-mode";
@@ -315,6 +370,75 @@ public class ForegroundService extends Service {
             notification.setColor(aRGB);
         } catch (Exception e) {
             e.printStackTrace();
+        }
+    }
+
+    /**
+     * Capture a snapshot of OS-observable state now and decorate it with the lifecycle
+     * facts the service owns (sticky restart, toggle cadence, time since start).
+     *
+     * @param phase        "T0" | "T1" | "teardown"
+     * @param startFgError simple class name of a startForeground() exception, or null
+     */
+    private DiagnosticsSnapshot captureNow(String phase, String startFgError)
+    {
+        DiagnosticsSnapshot s = ServiceDiagnostics.capture(
+                this, wakeLock, lastIsSilent, CHANNEL_ID, INTENDED_IMPORTANCE, startFgError, phase);
+
+        s.recreatedFromStickyRestart = recreatedFromStickyRestart;
+
+        int tc     = BackgroundMode.getTransitionCount();
+        long last  = BackgroundMode.getLastTransitionElapsedRealtime();
+        long now   = SystemClock.elapsedRealtime();
+        long since = (last > 0) ? (now - last) : -1;
+
+        s.transitions           = tc;
+        s.msSinceLastTransition = since;
+        s.rapidToggle           = (tc >= 3 && since >= 0 && since <= 1500);
+        s.dT0Ms                 = (onCreateElapsed > 0) ? (now - onCreateElapsed) : 0;
+        return s;
+    }
+
+    /**
+     * Classify a snapshot and emit the single structured BGModeDiag line. Best-effort: a
+     * diagnostic must never affect the service.
+     */
+    private void logDiagnostics(DiagnosticsSnapshot s)
+    {
+        try {
+            DiagnosticsClassifier.Result r = DiagnosticsClassifier.classify(s);
+            Log.i(DIAG_TAG, s.toLogString() + " " + r.toLogFragment());
+        } catch (Throwable ignored) {
+            // swallow — diagnostics are observability only
+        }
+    }
+
+    /**
+     * Schedule the T1 re-check. Sustainability is judged here, not at T0, so a service that
+     * started and was torn down within seconds is caught. Holds no Activity reference and is
+     * cancelled in onDestroy to avoid leaking the service.
+     */
+    private void scheduleT1Check()
+    {
+        if (diagHandler == null) {
+            diagHandler = new Handler(Looper.getMainLooper());
+        }
+        cancelT1Check();
+        t1Runnable = new Runnable() {
+            @Override public void run() {
+                if (isDestroyed) return;
+                DiagnosticsSnapshot t1 = captureNow("T1", null);
+                t1.t0ForegroundEffective = t0ForegroundEffective;
+                logDiagnostics(t1);
+            }
+        };
+        diagHandler.postDelayed(t1Runnable, T1_DELAY_MS);
+    }
+
+    private void cancelT1Check()
+    {
+        if (diagHandler != null && t1Runnable != null) {
+            diagHandler.removeCallbacks(t1Runnable);
         }
     }
 

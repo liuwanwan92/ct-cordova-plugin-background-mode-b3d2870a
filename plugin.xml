@@ -89,6 +89,18 @@
         <source-file
             src="src/android/ForegroundService.java"
             target-dir="src/de/appplant/cordova/plugin/background" />
+
+        <source-file
+            src="src/android/DiagnosticsSnapshot.java"
+            target-dir="src/de/appplant/cordova/plugin/background" />
+
+        <source-file
+            src="src/android/DiagnosticsClassifier.java"
+            target-dir="src/de/appplant/cordova/plugin/background" />
+
+        <source-file
+            src="src/android/ServiceDiagnostics.java"
+            target-dir="src/de/appplant/cordova/plugin/background" />
     </platform>
 
     <!-- browser -->

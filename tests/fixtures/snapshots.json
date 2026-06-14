@@ -1,0 +1,165 @@
+{
+  "_doc": "Cross-language input contract for the diagnostics classifier. Each snapshot is the CLASSIFIER INPUT (post-collection, post-derivation): tri-state fields use true/false/null where null = 'could not be observed' (never treated as false). verdictCases exercise verdictRules; soundCases exercise soundRules. The same file can later back a JUnit test.",
+
+  "verdictCases": [
+    {
+      "name": "scenario1_normal_healthy",
+      "note": "Enable + Home, service truly stood up and survived to T1.",
+      "snapshot": { "wasSilentConfigured": false, "startForegroundError": null, "backgroundStartError": null, "t0ForegroundEffective": true, "t1ForegroundEffective": true, "t1NotificationActive": true, "wakeLockHeld": true, "recreatedFromStickyRestart": false, "rapidToggle": false, "transitions": 1 },
+      "expectRule": "r4_sustainable",
+      "expectVerdict": "SUSTAINABLE"
+    },
+    {
+      "name": "scenario1_normal_start_foreground_threw_api34",
+      "note": "startForeground threw (e.g. MissingForegroundServiceType on API34) -> notification residue must NOT be read as success.",
+      "snapshot": { "wasSilentConfigured": false, "startForegroundError": "MissingForegroundServiceTypeException", "backgroundStartError": null, "t0ForegroundEffective": false, "t1ForegroundEffective": false, "t1NotificationActive": false, "wakeLockHeld": true, "recreatedFromStickyRestart": false, "rapidToggle": false },
+      "expectRule": "r0a_start_foreground_threw",
+      "expectVerdict": "NOT_RUNNING"
+    },
+    {
+      "name": "scenario1_background_start_threw_service_never_created",
+      "note": "API26+ background startService threw; ForegroundService.onCreate never ran, so only BackgroundMode's stashed error exists.",
+      "snapshot": { "wasSilentConfigured": false, "startForegroundError": null, "backgroundStartError": "IllegalStateException", "t0ForegroundEffective": null, "t1ForegroundEffective": null, "t1NotificationActive": null, "wakeLockHeld": null, "recreatedFromStickyRestart": false, "rapidToggle": false },
+      "expectRule": "r0b_background_start_threw",
+      "expectVerdict": "NOT_RUNNING"
+    },
+    {
+      "name": "scenario2_recycle_return_healthy",
+      "note": "System killed then sticky-restarted the service; it re-established foreground by T1.",
+      "snapshot": { "wasSilentConfigured": false, "startForegroundError": null, "backgroundStartError": null, "t0ForegroundEffective": true, "t1ForegroundEffective": true, "t1NotificationActive": true, "wakeLockHeld": true, "recreatedFromStickyRestart": true, "rapidToggle": false },
+      "expectRule": "r4_sustainable",
+      "expectVerdict": "SUSTAINABLE"
+    },
+    {
+      "name": "scenario2_recycle_return_fgs_denied",
+      "note": "Sticky restart from background, but FGS start now denied (ForegroundServiceStartNotAllowed). The common invisible failure.",
+      "snapshot": { "wasSilentConfigured": false, "startForegroundError": "ForegroundServiceStartNotAllowedException", "backgroundStartError": null, "t0ForegroundEffective": false, "t1ForegroundEffective": false, "t1NotificationActive": false, "wakeLockHeld": false, "recreatedFromStickyRestart": true, "rapidToggle": false },
+      "expectRule": "r0a_start_foreground_threw",
+      "expectVerdict": "NOT_RUNNING"
+    },
+    {
+      "name": "scenario3_rapid_toggle_residue",
+      "note": "Mid-storm: a torn-down instance left an ongoing notification while the process is no longer foreground.",
+      "snapshot": { "wasSilentConfigured": false, "startForegroundError": null, "backgroundStartError": null, "t0ForegroundEffective": false, "t1ForegroundEffective": false, "t1NotificationActive": true, "wakeLockHeld": false, "recreatedFromStickyRestart": false, "rapidToggle": true, "transitions": 5 },
+      "expectRule": "r3_notification_residue",
+      "expectVerdict": "NOTIFICATION_RESIDUE_ONLY"
+    },
+    {
+      "name": "scenario3_rapid_toggle_torn_down_in_window",
+      "note": "Foreground at T0 but gone at T1 -> precise 'torn down within seconds' (outranks residue).",
+      "snapshot": { "wasSilentConfigured": false, "startForegroundError": null, "backgroundStartError": null, "t0ForegroundEffective": true, "t1ForegroundEffective": false, "t1NotificationActive": true, "wakeLockHeld": false, "recreatedFromStickyRestart": false, "rapidToggle": true, "transitions": 4 },
+      "expectRule": "r2_torn_down_in_window",
+      "expectVerdict": "NOT_RUNNING"
+    },
+    {
+      "name": "scenario3_rapid_toggle_settled_healthy",
+      "note": "After fast toggling the LAST settle is genuinely foreground -> SUSTAINABLE (rapidToggle flag attached for attribution).",
+      "snapshot": { "wasSilentConfigured": false, "startForegroundError": null, "backgroundStartError": null, "t0ForegroundEffective": true, "t1ForegroundEffective": true, "t1NotificationActive": true, "wakeLockHeld": true, "recreatedFromStickyRestart": false, "rapidToggle": true, "transitions": 6 },
+      "expectRule": "r4_sustainable",
+      "expectVerdict": "SUSTAINABLE"
+    },
+    {
+      "name": "silent_mode_healthy",
+      "note": "silent:true legitimately has no notification; foreground+wakelock held -> SUSTAINABLE, NOT residue/NOT_RUNNING.",
+      "snapshot": { "wasSilentConfigured": true, "startForegroundError": null, "backgroundStartError": null, "t0ForegroundEffective": true, "t1ForegroundEffective": true, "t1NotificationActive": false, "wakeLockHeld": true, "recreatedFromStickyRestart": false, "rapidToggle": false },
+      "expectRule": "r1a_silent_sustainable",
+      "expectVerdict": "SUSTAINABLE"
+    },
+    {
+      "name": "silent_mode_wakelock_only",
+      "snapshot": { "wasSilentConfigured": true, "startForegroundError": null, "backgroundStartError": null, "t0ForegroundEffective": false, "t1ForegroundEffective": false, "t1NotificationActive": false, "wakeLockHeld": true, "recreatedFromStickyRestart": false, "rapidToggle": false },
+      "expectRule": "r1b_silent_wakelock_only",
+      "expectVerdict": "WAKELOCK_ONLY"
+    },
+    {
+      "name": "silent_mode_not_running",
+      "snapshot": { "wasSilentConfigured": true, "startForegroundError": null, "backgroundStartError": null, "t0ForegroundEffective": false, "t1ForegroundEffective": false, "t1NotificationActive": false, "wakeLockHeld": false, "recreatedFromStickyRestart": false, "rapidToggle": false },
+      "expectRule": "r1c_silent_not_running",
+      "expectVerdict": "NOT_RUNNING"
+    },
+    {
+      "name": "oem_filtered_unknown_indeterminate",
+      "note": "Foreground unconfirmable (both probes blanked) and no notification reading -> honest INDETERMINATE, never a false SUSTAINABLE from a lingering notification.",
+      "snapshot": { "wasSilentConfigured": false, "startForegroundError": null, "backgroundStartError": null, "t0ForegroundEffective": null, "t1ForegroundEffective": null, "t1NotificationActive": null, "wakeLockHeld": true, "recreatedFromStickyRestart": false, "rapidToggle": false },
+      "expectRule": "r7_indeterminate",
+      "expectVerdict": "INDETERMINATE"
+    },
+    {
+      "name": "wakelock_only_confirmed_degraded",
+      "note": "Definitely not foreground (concrete non-FGS importance) but wakelock held -> confident DEGRADED.",
+      "snapshot": { "wasSilentConfigured": false, "startForegroundError": null, "backgroundStartError": null, "t0ForegroundEffective": false, "t1ForegroundEffective": false, "t1NotificationActive": false, "wakeLockHeld": true, "recreatedFromStickyRestart": false, "rapidToggle": false },
+      "expectRule": "r5_wakelock_only",
+      "expectVerdict": "WAKELOCK_ONLY"
+    },
+    {
+      "name": "nothing_held_not_running",
+      "snapshot": { "wasSilentConfigured": false, "startForegroundError": null, "backgroundStartError": null, "t0ForegroundEffective": false, "t1ForegroundEffective": false, "t1NotificationActive": false, "wakeLockHeld": false, "recreatedFromStickyRestart": false, "rapidToggle": false },
+      "expectRule": "r6_not_running",
+      "expectVerdict": "NOT_RUNNING"
+    }
+  ],
+
+  "soundCases": [
+    {
+      "name": "sound_oreo_low_channel_current_code",
+      "note": "Current plugin: channel created at IMPORTANCE_LOW -> silent by design on every API26+ install.",
+      "snapshot": { "sdkPreM": false, "sdkO": true, "channelExists": true, "channelImportanceNone": false, "channelAudible": false, "notificationsEnabled": true, "dndActive": false },
+      "expectRule": "s6_channel_low_or_silent",
+      "expectSound": "SILENT"
+    },
+    {
+      "name": "sound_oreo_audible_stale_elevated_channel",
+      "note": "The 'suddenly rings' case: channel was first created at a higher importance by an older build and is immutable.",
+      "snapshot": { "sdkPreM": false, "sdkO": true, "channelExists": true, "channelImportanceNone": false, "channelAudible": true, "notificationsEnabled": true, "dndActive": false },
+      "expectRule": "s7_channel_audible",
+      "expectSound": "WILL_RING"
+    },
+    {
+      "name": "sound_oreo_user_blocked_channel",
+      "snapshot": { "sdkPreM": false, "sdkO": true, "channelExists": true, "channelImportanceNone": true, "channelAudible": false, "notificationsEnabled": true, "dndActive": false },
+      "expectRule": "s5_channel_user_blocked",
+      "expectSound": "SILENT"
+    },
+    {
+      "name": "sound_oreo_channel_missing",
+      "snapshot": { "sdkPreM": false, "sdkO": true, "channelExists": false, "channelImportanceNone": false, "channelAudible": null, "notificationsEnabled": true, "dndActive": false },
+      "expectRule": "s4_channel_missing",
+      "expectSound": "INDETERMINATE"
+    },
+    {
+      "name": "sound_notifications_disabled",
+      "note": "App notifications off outranks any channel state.",
+      "snapshot": { "sdkPreM": false, "sdkO": true, "channelExists": true, "channelImportanceNone": false, "channelAudible": true, "notificationsEnabled": false, "dndActive": false },
+      "expectRule": "s2_notifications_disabled",
+      "expectSound": "SILENT"
+    },
+    {
+      "name": "sound_dnd_active",
+      "note": "DND makes an otherwise-audible channel unreliable -> INDETERMINATE with a stated reason.",
+      "snapshot": { "sdkPreM": false, "sdkO": true, "channelExists": true, "channelImportanceNone": false, "channelAudible": true, "notificationsEnabled": true, "dndActive": true },
+      "expectRule": "s3_dnd_active",
+      "expectSound": "INDETERMINATE"
+    },
+    {
+      "name": "sound_pre_o_intended_silent",
+      "note": "Pre-Oreo (API < 26): no channels; the plugin sets no sound and PRIORITY_MIN -> silent by intent.",
+      "snapshot": { "sdkPreO": true, "sdkO": false, "legacyHasSound": false, "notificationsEnabled": null, "dndActive": null },
+      "expectRule": "s0_pre_o_intended_silent",
+      "expectSound": "SILENT"
+    },
+    {
+      "name": "sound_pre_o_has_sound",
+      "note": "Pre-Oreo with a sound explicitly set on the notification (not this plugin's path, but the rule must hold).",
+      "snapshot": { "sdkPreO": true, "sdkO": false, "legacyHasSound": true, "notificationsEnabled": null, "dndActive": null },
+      "expectRule": "s1_pre_o_has_sound",
+      "expectSound": "WILL_RING"
+    },
+    {
+      "name": "sound_oreo_channel_unreadable",
+      "note": "O+ but the channel could not be read (getNotificationChannel threw) -> honest INDETERMINATE.",
+      "snapshot": { "sdkPreO": false, "sdkO": true, "channelExists": null, "channelImportanceNone": null, "channelAudible": null, "notificationsEnabled": true, "dndActive": false },
+      "expectRule": "s8_indeterminate",
+      "expectSound": "INDETERMINATE"
+    }
+  ]
+}

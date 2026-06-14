@@ -1,0 +1,26 @@
+{
+  "verdictRules": [
+    { "id": "r0a_start_foreground_threw",  "when": { "startForegroundError": "notNull" }, "verdict": "NOT_RUNNING",                "reason": "start_foreground_threw" },
+    { "id": "r0b_background_start_threw",  "when": { "backgroundStartError": "notNull" }, "verdict": "NOT_RUNNING",                "reason": "background_start_threw" },
+    { "id": "r1a_silent_sustainable",      "when": { "wasSilentConfigured": "eqTrue", "wakeLockHeld": "eqTrue", "t1ForegroundEffective": "eqTrue" }, "verdict": "SUSTAINABLE",        "reason": "silent_foreground_held" },
+    { "id": "r1b_silent_wakelock_only",    "when": { "wasSilentConfigured": "eqTrue", "wakeLockHeld": "eqTrue" }, "verdict": "WAKELOCK_ONLY",  "reason": "silent_wakelock_only" },
+    { "id": "r1c_silent_not_running",      "when": { "wasSilentConfigured": "eqTrue" }, "verdict": "NOT_RUNNING",                  "reason": "silent_nothing_held" },
+    { "id": "r2_torn_down_in_window",      "when": { "t0ForegroundEffective": "eqTrue", "t1ForegroundEffective": "eqFalse" }, "verdict": "NOT_RUNNING",  "reason": "torn_down_within_window" },
+    { "id": "r3_notification_residue",     "when": { "t1NotificationActive": "eqTrue", "t1ForegroundEffective": "eqFalse" }, "verdict": "NOTIFICATION_RESIDUE_ONLY", "reason": "notification_present_not_foreground" },
+    { "id": "r4_sustainable",              "when": { "t1ForegroundEffective": "eqTrue", "wakeLockHeld": "eqTrue" }, "verdict": "SUSTAINABLE",  "reason": "foreground_and_wakelock_held" },
+    { "id": "r5_wakelock_only",            "when": { "wakeLockHeld": "eqTrue", "t1ForegroundEffective": "eqFalse" }, "verdict": "WAKELOCK_ONLY", "reason": "wakelock_held_not_foreground" },
+    { "id": "r6_not_running",              "when": { "wakeLockHeld": "eqFalse", "t1ForegroundEffective": "eqFalse" }, "verdict": "NOT_RUNNING",  "reason": "nothing_held" },
+    { "id": "r7_indeterminate",           "when": {}, "verdict": "INDETERMINATE", "reason": "insufficient_signal" }
+  ],
+  "soundRules": [
+    { "id": "s0_pre_o_intended_silent", "when": { "sdkPreO": "eqTrue", "legacyHasSound": "eqFalse" }, "verdict": "SILENT",        "reason": "pre_o_intended_silent" },
+    { "id": "s1_pre_o_has_sound",       "when": { "sdkPreO": "eqTrue", "legacyHasSound": "eqTrue" },  "verdict": "WILL_RING",     "reason": "pre_o_sound_set" },
+    { "id": "s2_notifications_disabled","when": { "notificationsEnabled": "eqFalse" },                "verdict": "SILENT",        "reason": "notifications_disabled" },
+    { "id": "s3_dnd_active",            "when": { "dndActive": "eqTrue" },                            "verdict": "INDETERMINATE", "reason": "dnd_active" },
+    { "id": "s4_channel_missing",       "when": { "sdkO": "eqTrue", "channelExists": "eqFalse" },     "verdict": "INDETERMINATE", "reason": "channel_missing" },
+    { "id": "s5_channel_user_blocked",  "when": { "sdkO": "eqTrue", "channelImportanceNone": "eqTrue" }, "verdict": "SILENT",     "reason": "channel_user_blocked" },
+    { "id": "s6_channel_low_or_silent", "when": { "sdkO": "eqTrue", "channelAudible": "eqFalse" },    "verdict": "SILENT",        "reason": "channel_low_or_no_sound" },
+    { "id": "s7_channel_audible",       "when": { "sdkO": "eqTrue", "channelAudible": "eqTrue" },     "verdict": "WILL_RING",     "reason": "channel_audible" },
+    { "id": "s8_indeterminate",         "when": {},                                                   "verdict": "INDETERMINATE", "reason": "sound_state_unknown" }
+  ]
+}
