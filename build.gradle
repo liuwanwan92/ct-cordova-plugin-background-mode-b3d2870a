@@ -1,0 +1,54 @@
+// Standalone Gradle build for running JUnit tests against the
+// BackgroundModeStateMachine.  No Android SDK is required because the
+// state machine is pure Java with zero Android dependencies.
+//
+// Usage:
+//   gradle test          — run all state-machine tests
+//   gradle test --info   — run with verbose output
+//
+// The Android plugin sources (BackgroundMode.java, ForegroundService.java,
+// BackgroundModeExt.java) are NOT compiled by this build — they are
+// compiled by the host Cordova project's Gradle build as usual.
+
+plugins {
+    id 'java'
+}
+
+// Only compile the pure-Java state machine + the test sources.
+// The Android-dependent sources in src/android/ are excluded because
+// they import Android SDK classes that aren't on this classpath.
+sourceSets {
+    test {
+        java {
+            srcDirs = [
+                'src/android',   // BackgroundModeStateMachine.java (pure Java)
+                'src/test/java'  // test classes
+            ]
+            // Exclude Android-dependent classes that won't compile
+            // without the Android SDK on the classpath.
+            exclude '**/BackgroundMode.java'
+            exclude '**/BackgroundModeExt.java'
+            exclude '**/ForegroundService.java'
+        }
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}
+
+test {
+    testLogging {
+        events 'passed', 'skipped', 'failed'
+        showStandardStreams = false
+        exceptionFormat = 'full'
+    }
+}
+
+// `gradle build` should only run tests — there is no main source set
+// and no jar to produce.
+build.dependsOn test
