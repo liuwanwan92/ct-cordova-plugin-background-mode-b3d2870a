@@ -32,27 +32,26 @@ import org.apache.cordova.CordovaPlugin;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.List;
+
+import de.appplant.cordova.plugin.background.BackgroundModeState.Effect;
 import de.appplant.cordova.plugin.background.ForegroundService.ForegroundBinder;
 
 import static android.content.Context.BIND_AUTO_CREATE;
 import static de.appplant.cordova.plugin.background.BackgroundModeExt.clearKeyguardFlags;
 
+/**
+ * Thin Cordova adapter around {@link BackgroundModeState}. It translates action
+ * dispatch ({@code enable}/{@code disable}) and Android lifecycle callbacks
+ * ({@code onPause}/{@code onResume}) into state-machine inputs, executes the
+ * {@link Effect}s the state machine returns, and feeds the operation results
+ * back in. All decision/ordering/threading logic lives in the (Android-free,
+ * unit-tested) state machine; this class only performs the side effects.
+ */
 public class BackgroundMode extends CordovaPlugin {
 
-    // Event types for callbacks
-    private enum Event { ACTIVATE, DEACTIVATE, FAILURE }
-
-    // Plugin namespace
-    private static final String JS_NAMESPACE = "cordova.plugins.backgroundMode";
-
-    // Flag indicates if the app is in background or foreground
-    private boolean inBackground = false;
-
-    // Flag indicates if the plugin is enabled or disabled
-    private boolean isDisabled = true;
-
-    // Flag indicates if the service is bind
-    private boolean isBind = false;
+    // All decision, ordering and thread-safety logic lives here.
+    private final BackgroundModeState state = new BackgroundModeState();
 
     // Default settings for the notification
     private static JSONObject defaultSettings = new JSONObject();
@@ -73,7 +72,8 @@ public class BackgroundMode extends CordovaPlugin {
         @Override
         public void onServiceDisconnected (ComponentName name)
         {
-            fireEvent(Event.FAILURE, "'service disconnected'");
+            BackgroundMode.this.service = null;
+            applyAll(state.onServiceLost());
         }
     };
 
@@ -99,10 +99,10 @@ public class BackgroundMode extends CordovaPlugin {
                 configure(args.optJSONObject(0), args.optBoolean(1));
                 break;
             case "enable":
-                enableMode();
+                applyAll(state.setEnabled(true));
                 break;
             case "disable":
-                disableMode();
+                applyAll(state.setEnabled(false));
                 break;
             default:
                 validAction = false;
@@ -126,8 +126,7 @@ public class BackgroundMode extends CordovaPlugin {
     public void onPause(boolean multitasking)
     {
         try {
-            inBackground = true;
-            startService();
+            applyAll(state.enterBackground());
         } finally {
             clearKeyguardFlags(cordova.getActivity());
         }
@@ -149,8 +148,7 @@ public class BackgroundMode extends CordovaPlugin {
     @Override
     public void onResume (boolean multitasking)
     {
-        inBackground = false;
-        stopService();
+        applyAll(state.enterForeground());
     }
 
     /**
@@ -159,29 +157,9 @@ public class BackgroundMode extends CordovaPlugin {
     @Override
     public void onDestroy()
     {
-        stopService();
+        // Disabling tears down the service if it is currently bound.
+        applyAll(state.setEnabled(false));
         android.os.Process.killProcess(android.os.Process.myPid());
-    }
-
-    /**
-     * Enable the background mode.
-     */
-    private void enableMode()
-    {
-        isDisabled = false;
-
-        if (inBackground) {
-            startService();
-        }
-    }
-
-    /**
-     * Disable the background mode.
-     */
-    private void disableMode()
-    {
-        stopService();
-        isDisabled = true;
     }
 
     /**
@@ -223,74 +201,96 @@ public class BackgroundMode extends CordovaPlugin {
      */
     private void updateNotification(JSONObject settings)
     {
-        if (isBind) {
+        if (state.isBound() && service != null) {
             service.updateNotification(settings);
         }
     }
 
     /**
-     * Bind the activity to a background service and put them into foreground
-     * state.
+     * Executes the side effects decided by the state machine, in order. Effects
+     * that produce follow-up state (START/STOP) feed their result straight back
+     * into the state machine, which may in turn return more effects.
+     *
+     * @param effects The ordered list of effects to perform.
      */
-    private void startService()
+    private void applyAll(List<Effect> effects)
     {
-        Activity context = cordova.getActivity();
-
-        if (isDisabled || isBind)
-            return;
-
-        Intent intent = new Intent(context, ForegroundService.class);
-
-        try {
-            context.bindService(intent, connection, BIND_AUTO_CREATE);
-            fireEvent(Event.ACTIVATE, null);
-            context.startService(intent);
-        } catch (Exception e) {
-            fireEvent(Event.FAILURE, String.format("'%s'", e.getMessage()));
+        for (Effect effect : effects) {
+            switch (effect) {
+                case START:
+                    doStart();
+                    break;
+                case STOP:
+                    doStop(true);
+                    break;
+                case STOP_SILENT:
+                    doStop(false);
+                    break;
+                case FIRE_ACTIVATE:
+                    fireEvent("activate", true, null);
+                    break;
+                case FIRE_DEACTIVATE:
+                    fireEvent("deactivate", false, null);
+                    break;
+                case FIRE_FAILURE:
+                    fireEvent("failure", false, BackgroundModeState.jsString(state.getLastError()));
+                    break;
+            }
         }
-
-        isBind = true;
     }
 
     /**
-     * Bind the activity to a background service and put them into foreground
-     * state.
+     * Bind the activity to the background service and put it into a foreground
+     * state. The bind result is reported back to the state machine, which
+     * decides whether to emit {@code activate} (success) or {@code failure}.
      */
-    private void stopService()
+    private void doStart()
     {
         Activity context = cordova.getActivity();
         Intent intent    = new Intent(context, ForegroundService.class);
 
-        if (!isBind) return;
-
-        fireEvent(Event.DEACTIVATE, null);
-        context.unbindService(connection);
-        context.stopService(intent);
-
-        isBind = false;
+        try {
+            context.bindService(intent, connection, BIND_AUTO_CREATE);
+            context.startService(intent);
+            applyAll(state.onStartResult(true, null));
+        } catch (Exception e) {
+            applyAll(state.onStartResult(false, e.getMessage()));
+        }
     }
 
     /**
-     * Fire vent with some parameters inside the web view.
+     * Unbind the activity from the background service and stop it. Guarded so a
+     * failed unbind can never leave the state machine wedged; the result is fed
+     * back regardless.
      *
-     * @param event The name of the event
-     * @param params Optional arguments for the event
+     * @param fireEvents true for a normal stop (emit deactivate/failure), false
+     *                   to silently undo a bind that is no longer wanted.
      */
-    private void fireEvent (Event event, String params)
+    private void doStop(boolean fireEvents)
     {
-        String eventName = event.name().toLowerCase();
-        Boolean active   = event == Event.ACTIVATE;
+        Activity context = cordova.getActivity();
+        Intent intent    = new Intent(context, ForegroundService.class);
 
-        String str = String.format("%s._setActive(%b)",
-                JS_NAMESPACE, active);
+        try {
+            context.unbindService(connection);
+            context.stopService(intent);
+            applyAll(state.onStopResult(true, null, fireEvents));
+        } catch (Exception e) {
+            applyAll(state.onStopResult(false, e.getMessage(), fireEvents));
+        }
+    }
 
-        str = String.format("%s;%s.on('%s', %s)",
-                str, JS_NAMESPACE, eventName, params);
-
-        str = String.format("%s;%s.fireEvent('%s',%s);",
-                str, JS_NAMESPACE, eventName, params);
-
-        final String js = str;
+    /**
+     * Fire an event inside the web view. The active flag travels in the same
+     * JS snippet as the event, so the state reported to JS stays consistent.
+     *
+     * @param event  The name of the event (activate/deactivate/failure).
+     * @param active The value passed to {@code _setActive}.
+     * @param params Optional, already-JS-ready argument string (or null).
+     */
+    private void fireEvent (String event, boolean active, String params)
+    {
+        final String js = BackgroundModeState.buildEventJs(event, active, params);
 
         cordova.getActivity().runOnUiThread(() -> webView.loadUrl("javascript:" + js));
     }

@@ -1,0 +1,49 @@
+/*
+ * Pure-JVM unit tests for the Android background-mode state machine.
+ *
+ * This is intentionally a plain `java` project, NOT an Android one: the class
+ * under test (BackgroundModeState) has zero Android dependencies, so the whole
+ * decision/ordering/threading logic can be exercised with fast, deterministic
+ * JUnit tests that need neither an emulator nor Robolectric.
+ *
+ * Only BackgroundModeState.java is compiled from the plugin sources; the other
+ * Android-coupled files in src/android are excluded so plain `javac` is happy.
+ *
+ * Run with:  gradle test     (or ./gradlew test)
+ * Report at: build/reports/tests/test/index.html
+ */
+plugins {
+    id 'java'
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}
+
+sourceCompatibility = JavaVersion.VERSION_1_8
+targetCompatibility = JavaVersion.VERSION_1_8
+
+sourceSets {
+    main {
+        java {
+            // Pull in only the Android-free state machine from the plugin source.
+            srcDirs = ['../../src/android']
+            include 'BackgroundModeState.java'
+        }
+    }
+    // test sources stay at the default location: src/test/java
+}
+
+test {
+    testLogging {
+        events 'passed', 'skipped', 'failed'
+        exceptionFormat 'full'
+        // Surface the transition-log dumps printed by failing tests so a wedged
+        // sequence shows exactly which step it stopped on.
+        showStandardStreams = true
+    }
+}

@@ -1,5 +1,11 @@
 ## ChangeLog
 
+#### Unreleased
+- [bugfix:] Android: fix a state race between `enable`/`disable` (WebCore thread) and `onPause`/`onResume` (main thread) that could report `activate` after the mode was disabled, mis-order events, or stop firing on the next background.
+- [bugfix:] Android: a failed `bindService` no longer leaves the plugin permanently stuck (`isBind` was set even on failure, wedging all later starts); a failed `unbindService` and an unexpected service death now recover instead of throwing.
+- [___change___:] Android: extracted the decision/lifecycle logic into a dependency-free `BackgroundModeState` (events now follow the bind/unbind result, so the active state reported to JS stays consistent); a bounded transition log makes a wedged sequence show which step it stopped on.
+- [feature:] Android: pure-JVM JUnit regression tests under `tests/android` covering repeated calls, fast switching, and mid-recovery timing.
+
 #### Version 0.7.3 (07.08.2019)
 This is more a "just publish all changes after long time" release.
 - [___change___:] Removed code for Windows 10 Mobile
