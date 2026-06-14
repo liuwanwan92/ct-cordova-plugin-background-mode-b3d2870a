@@ -29,7 +29,7 @@ branches:
   - /^bug\//
 
 node_js:
-- 6
+- lts/*
 
 notifications:
   email: false
@@ -57,6 +57,7 @@ before_script:
 - cordova plugin ls
 
 script:
+- npm test
 - cordova build android
 - cordova build browser
 - cordova build ios

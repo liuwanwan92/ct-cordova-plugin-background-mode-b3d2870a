@@ -102,6 +102,16 @@
         <js-module src="src/browser/BackgroundModeProxy.js" name="BackgroundMode.Proxy">
             <runs />
         </js-module>
+
+        <!-- Opt-in diagnostics: inert <clobbers> (no <runs/>) so they only add
+             namespaces and never alter the default local-preview path. -->
+        <js-module src="src/browser/BackgroundModeContract.js" name="BackgroundMode.Contract">
+            <clobbers target="cordova.plugins.backgroundMode.contract" />
+        </js-module>
+
+        <js-module src="src/browser/BackgroundModeDiagnostics.js" name="BackgroundMode.Diagnostics">
+            <clobbers target="cordova.plugins.backgroundMode.diagnostics" />
+        </js-module>
     </platform>
 
 </plugin>

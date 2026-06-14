@@ -2,6 +2,9 @@
   "name": "cordova-plugin-background-mode",
   "version": "0.7.3",
   "description": "Prevent apps from going to sleep in background.",
+  "scripts": {
+    "test": "jest"
+  },
   "cordova": {
     "id": "cordova-plugin-background-mode",
     "platforms": [
@@ -34,6 +37,10 @@
   ],
   "author": "Sebastián Katzer",
   "license": "Apache 2.0",
+  "devDependencies": {
+    "jest": "^29.7.0",
+    "jest-environment-jsdom": "^29.7.0"
+  },
   "bugs": {
     "url": "https://github.com/katzer/cordova-plugin-background-mode/issues"
   },
