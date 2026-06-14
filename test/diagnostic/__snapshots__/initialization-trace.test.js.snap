@@ -1,0 +1,15 @@
+// Jest Snapshot v1, https://goo.gl/fbAQLP
+
+exports[`Initialization Trace Browser platform IT-01: full browser init sequence produces deterministic call order: browser-init-trace 1`] = `
+"=== DIAGNOSTIC TRACE ===
+
+  [0] EXEC BackgroundMode.enable([]) [NO ERROR CB] [RESOLVED]
+  [0] FIRE 'enable' (0 listeners)
+  [1] FIRE 'activate' (0 listeners)
+  [2] FIRE 'enable' (0 listeners)
+
+Total exec calls: 1
+Null error callbacks: 1
+Unresolved callbacks: 0
+Registered listeners: 0 events, 0 total"
+`;

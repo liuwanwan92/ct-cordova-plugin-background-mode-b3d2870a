@@ -1,0 +1,198 @@
+// Jest Snapshot v1, https://goo.gl/fbAQLP
+
+exports[`Platform Convention Diff CD-01: enable() behavior comparison: enable-behavior 1`] = `
+{
+  "android": {
+    "callbackBehavior": "callback.success() called after service binding",
+    "errorPath": "callback.error("Invalid action") for unknown actions; try/catch fires FAILURE event",
+    "jsEffect": "_isEnabled = true, fires "enable" event",
+    "nativeAction": "Sets isDisabled=false, starts ForegroundService if in background",
+  },
+  "browser": {
+    "callbackBehavior": "success() invoked immediately, no async",
+    "errorPath": "NONE — proxy never calls error()",
+    "jsEffect": "_isEnabled = true, fires "enable" event",
+    "nativeAction": "NONE — proxy.enable() calls success() synchronously",
+  },
+  "deviations": [
+    "[F2] JS layer passes null error callback — native errors silently lost on ALL platforms",
+    "[F7] Browser proxy has no service to start — enable is a pure JS flag change",
+    "[F8] Browser proxy has no error path — failures cannot be reported",
+  ],
+  "ios": {
+    "callbackBehavior": "CDVPluginResult OK sent via commandDelegate",
+    "errorPath": "Minimal — no try/catch on audio operations",
+    "jsEffect": "_isEnabled = true, fires "enable" event",
+    "nativeAction": "Sets enabled=YES, configures silent audio player",
+  },
+  "scenario": "User calls enable()",
+}
+`;
+
+exports[`Platform Convention Diff CD-02: disable() behavior comparison: disable-behavior 1`] = `
+{
+  "android": {
+    "callbackBehavior": "callback.success() called after service unbind",
+    "errorPath": "Service disconnect fires FAILURE event via webView.loadUrl("javascript:...")",
+    "jsEffect": "_isEnabled = false, fires "disable" event",
+    "nativeAction": "Stops ForegroundService, sets isDisabled=true, releases wake lock",
+  },
+  "browser": {
+    "callbackBehavior": "success() invoked immediately, no async",
+    "errorPath": "NONE — nothing to fail",
+    "jsEffect": "_isEnabled = false, fires "disable" event",
+    "nativeAction": "NONE — proxy.disable() calls success() synchronously",
+  },
+  "deviations": [
+    "[F2] JS layer passes null error callback — disable failures silently lost",
+    "[F8] Browser has no cleanup on disable — no service to stop, no resources to release",
+  ],
+  "ios": {
+    "callbackBehavior": "CDVPluginResult OK sent via commandDelegate",
+    "errorPath": "Audio session interruption handled via NSNotification observer",
+    "jsEffect": "_isEnabled = false, fires "disable" event",
+    "nativeAction": "Sets enabled=NO, pauses audio player, stops audio session",
+  },
+  "scenario": "User calls disable()",
+}
+`;
+
+exports[`Platform Convention Diff CD-03: lifecycle transition (app to background) comparison: lifecycle-transition 1`] = `
+{
+  "android": {
+    "activateEvent": true,
+    "deactivateEvent": true,
+    "errorHandling": "try/catch → fireEvent(FAILURE) on exception",
+    "eventFiring": "webView.loadUrl("javascript:..._setActive(true)...fireEvent('activate')")",
+    "mechanism": "onPause() lifecycle hook → startService() → ForegroundService bound",
+  },
+  "browser": {
+    "activateEvent": false,
+    "deactivateEvent": false,
+    "errorHandling": "N/A — nothing to fail",
+    "eventFiring": "NONE — no mechanism to fire activate/deactivate",
+    "mechanism": "NONE — no lifecycle hooks registered",
+    "verified": {
+      "activateListenerCalled": false,
+      "deactivateListenerCalled": false,
+    },
+  },
+  "deviations": [
+    "[F8] Browser has NO lifecycle observer — activate/deactivate events NEVER fire after init",
+    "[F3] Browser _isActive set directly at init, bypassing _setActive()",
+    "[F3] Browser _settings never initialized via _setActive() merge",
+  ],
+  "ios": {
+    "activateEvent": true,
+    "deactivateEvent": true,
+    "errorHandling": "AVAudioSessionInterruptionNotification observer restarts audio",
+    "eventFiring": "evalJs("_isActive=true; on('activate'); fireEvent('activate');")",
+    "mechanism": "UIApplicationDidEnterBackgroundNotification → keepAwake → [audioPlayer play]",
+  },
+  "scenario": "App moves to background (lifecycle transition)",
+}
+`;
+
+exports[`Platform Convention Diff CD-04: configure() call comparison: configure-behavior 1`] = `
+{
+  "android": {
+    "callbackBehavior": "callback.success() after notification update",
+    "execAction": "configure",
+    "execService": "BackgroundMode",
+    "mechanism": "execute("configure", args, callback) → updates notification on running ForegroundService",
+    "preconditions": "Requires service to be running (isActive=true)",
+  },
+  "browser": {
+    "callbackBehavior": "No exec call made",
+    "execAction": "N/A",
+    "execService": "N/A",
+    "mechanism": "JS guard: if (!this._isAndroid) return; — exits immediately",
+    "preconditions": "_isAndroid is false for browser",
+    "verified": {
+      "execCallsMade": 0,
+    },
+  },
+  "deviations": [
+    "[F7] Browser proxy has no configure handler — only enable and disable exist",
+    "[F2] Android configure exec passes null for BOTH success AND error callbacks",
+    "iOS returns MethodNotFound error, but JS layer passes null error callback — error is lost",
+  ],
+  "ios": {
+    "callbackBehavior": "Cordova sends "MethodNotFound" error",
+    "execAction": "configure (not handled)",
+    "execService": "BackgroundMode",
+    "mechanism": "Method NOT implemented — execute() returns false",
+    "preconditions": "N/A",
+  },
+  "scenario": "User calls configure({ title: "custom" })",
+}
+`;
+
+exports[`Platform Convention Diff CD-05: error handling comparison: error-handling 1`] = `
+{
+  "android": {
+    "invalidAction": "execute() returns false → Cordova sends MethodNotFound error",
+    "serviceDisconnect": "onServiceDisconnected → fireEvent(Event.FAILURE, "service disconnected")",
+    "serviceFailure": "try/catch → fireEvent(Event.FAILURE, errorMessage)",
+    "wakeLockFailure": "try/catch → releaseWakeLock() as fallback",
+  },
+  "browser": {
+    "errorCallback": "Proxy never calls error()",
+    "invalidAction": "N/A — proxy has no action dispatch",
+    "serviceFailure": "N/A — no service exists",
+  },
+  "deviations": [
+    "[F2] ALL 13 exec calls have null error callback — ALL native errors silently lost",
+    "[F2] Only isScreenOff() passes a non-null success callback",
+    "[F8] Browser proxy has no error reporting path whatsoever",
+  ],
+  "ios": {
+    "audioFailure": "No try/catch on audio operations — potential crash",
+    "invalidAction": "N/A — uses method dispatch, unknown selectors raise exception",
+    "sessionInterruption": "AVAudioSessionInterruptionNotification → restart audio",
+  },
+  "jsLayer": {
+    "allErrorsSwallowed": true,
+    "nullErrorCallbacks": 13,
+    "totalExecCallsObserved": 13,
+  },
+  "scenario": "Error handling across platforms",
+}
+`;
+
+exports[`Platform Convention Diff CD-06: activate/deactivate event flow comparison: activate-deactivate-flow 1`] = `
+{
+  "android": {
+    "eventOrder": "native _setActive → JS _setActive → fireEvent",
+    "jsString": "_setActive(true/false) + on("activate/deactivate") + fireEvent("activate/deactivate")",
+    "nativeToJs": "webView.loadUrl("javascript:" + jsString)",
+    "setActiveCalled": true,
+    "settingsResetOnDeactivate": true,
+    "trigger": "onPause()/onResume() lifecycle hooks",
+  },
+  "browser": {
+    "eventOrder": "Events only fire once at deviceready (from _pluginInitialize setting flags directly)",
+    "jsString": "N/A",
+    "nativeToJs": "N/A",
+    "setActiveCalled": false,
+    "settingsResetOnDeactivate": false,
+    "trigger": "NONE — no lifecycle hooks",
+  },
+  "crossPlatformInconsistencies": [
+    "Android uses _setActive() which resets _settings; iOS does not",
+    "Android uses webView.loadUrl("javascript:..."); iOS uses evalJs",
+    "Browser fires activate at init but never fires deactivate",
+    "iOS does not call _setActive(), so _settings are not reset on deactivate",
+    "All three platforms have different JS evaluation mechanisms",
+  ],
+  "ios": {
+    "eventOrder": "native keepAwake/stopKeepingAwake → evalJs → fireEvent",
+    "jsString": "_isActive=true/false + fireEvent("activate/deactivate")",
+    "nativeToJs": "commandDelegate.evalJs:",
+    "setActiveCalled": false,
+    "settingsResetOnDeactivate": false,
+    "trigger": "UIApplicationDidEnterBackground/WillEnterForeground notifications",
+  },
+  "scenario": "How activate/deactivate events flow from native to JS",
+}
+`;

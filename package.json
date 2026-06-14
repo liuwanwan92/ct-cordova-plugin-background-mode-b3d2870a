@@ -2,6 +2,17 @@
   "name": "cordova-plugin-background-mode",
   "version": "0.7.3",
   "description": "Prevent apps from going to sleep in background.",
+  "scripts": {
+    "test": "jest",
+    "test:unit": "jest test/unit/",
+    "test:diagnostic": "jest test/diagnostic/",
+    "test:convention": "jest test/convention-diff/ --verbose",
+    "test:coverage": "jest --coverage --collectCoverageFrom='www/**/*.js' --collectCoverageFrom='src/browser/**/*.js'",
+    "test:watch": "jest --watch"
+  },
+  "devDependencies": {
+    "jest": "^29.7.0"
+  },
   "cordova": {
     "id": "cordova-plugin-background-mode",
     "platforms": [
